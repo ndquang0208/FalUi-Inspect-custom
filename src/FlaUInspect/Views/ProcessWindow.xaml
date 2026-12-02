@@ -547,6 +547,21 @@
                            VerticalAlignment="Center" />
             </ToggleButton>
         </StackPanel>
+        <TextBlock DockPanel.Dock="Bottom"
+                   Margin="6,2"
+                   Foreground="{DynamicResource TextBrush}"
+                   Text="{Binding StatusText}"
+                   TextTrimming="CharacterEllipsis">
+            <TextBlock.Style>
+                <Style TargetType="TextBlock">
+                    <Style.Triggers>
+                        <Trigger Property="Text" Value="">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                        </Trigger>
+                    </Style.Triggers>
+                </Style>
+            </TextBlock.Style>
+        </TextBlock>
         <Grid>
             <Grid.Resources />
             <Grid.ColumnDefinitions>

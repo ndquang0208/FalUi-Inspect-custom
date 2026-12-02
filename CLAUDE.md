@@ -148,6 +148,16 @@ Because the `RecordedStep` constructor does several UIA reads (sibling index via
 - `InternalLogger.Log` only calls `string.Format` when there are args, and never lets a `FormatException` escape — callers pass raw exception text, which can contain braces, from inside `catch` blocks.
 - Every `FileLog` member swallows its own failures. Keep log strings ASCII (no em dashes) so the file reads correctly in any viewer.
 
+### Stability guards (keep these when touching the code)
+
+- **Clipboard:** never call `Clipboard.SetText` directly — use `ClipboardHelper.TrySetText` (UI thread). `SetText` throws `CLIPBRD_E_CANT_OPEN` whenever another process holds the clipboard (RDP, Teams, clipboard managers); from a button command that closed the app.
+- **UIA timeouts:** every new `AutomationBase` goes through `AutomationTimeouts.Apply` (UIA3 only: 2 s connection / 5 s transaction instead of the 20 s default). Caps how long a hung target can freeze the UI-thread UIA calls.
+- **`HoverManager` timer** is created with `Application.Current.Dispatcher` explicitly. Its static constructor runs on whatever thread touches the class first — that is a thread-pool thread (`StartupViewModel.Init` → `IsProcessAlive`), and a plain `new DispatcherTimer()` there never ticks, which made Ctrl+hover dead. Any static/background-created `DispatcherTimer` needs the same.
+- **`FocusTrackingMode`:** `Start`/`Stop` only set the wanted state and queue `ApplyWantedState` on one serial task chain, so at most one UIA handler exists and a quick Stop after Start can no longer leak it (that leak caused duplicate AUTO steps and focus events after closing). `OnFocusChanged` drops events while not wanted.
+- **Details tab:** `ReadPatternsForSelectedItem` carries a `_patternReadVersion`; reads superseded by a newer selection are dropped, and the result is applied on the UI thread via `BeginInvoke`. Without it a slow read for an older hover target overwrote the newer one.
+- **Settings:** `JsonSettingsService.Load` falls back to defaults on an unreadable file; `App.CreateOverlayFactory` parses margin/color/mode once and falls back to `DefaultOverlay` on bad values (they used to be parsed inside the factory lambda and threw on every overlay creation).
+- **Process list:** `StartupViewModel.Init` is "newest call wins" (`_initVersion`); the constructor sets `IsWindowedOnly` without its setter so startup loads the list once.
+
 ### MVVM Base
 
 `ObservableObject` backs all properties via an internal `Dictionary<string, object?>` — no explicit backing fields needed. Use `GetProperty<T>()` / `SetProperty(value)` in property getters/setters. `SetProperty` returns `bool` (changed or not) for side-effect chaining.

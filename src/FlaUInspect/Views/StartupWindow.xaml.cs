@@ -48,6 +48,7 @@ public partial class StartupWindow {
 
             _logger.LogInformation($"Open process window: pid {processWindowInfo.ProcessId}, hwnd 0x{processWindowInfo.MainWindowHandle.ToInt64():X}, "
                                    + $"'{processWindowInfo.WindowTitle}', {automationBase.GetType().Name}");
+            AutomationTimeouts.Apply(automationBase);
             HoverMouseInitialize(automationBase);
             ProcessViewModel processViewModel = new (automationBase, processWindowInfo.ProcessId, processWindowInfo.MainWindowHandle, _logger);
 

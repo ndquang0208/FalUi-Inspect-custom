@@ -109,40 +109,34 @@ public partial class App {
             SetTheme(settings);
         });
 
-        ThicknessConverter converter = new ();
-        FlaUiAppSettings cloneSetting = settings.Clone() as FlaUiAppSettings;
+        FlaUiAppSettings cloneSetting = (FlaUiAppSettings)settings.Clone();
+        FlaUiAppOptions.HoverOverlay = CreateOverlayFactory("HoverOverlay", cloneSetting.HoverOverlay);
+        FlaUiAppOptions.SelectionOverlay = CreateOverlayFactory("SelectionOverlay", cloneSetting.SelectionOverlay);
+        FlaUiAppOptions.PickOverlay = CreateOverlayFactory("PickOverlay", cloneSetting.PickOverlay);
+    }
 
-        if (settings.HoverOverlay != null) {
-            Thickness hoverMargin = (Thickness)converter.ConvertFromString(cloneSetting.HoverOverlay.Margin);
-            FlaUiAppOptions.HoverOverlay = () => new ElementOverlay(
-                new ElementOverlayConfiguration(cloneSetting.HoverOverlay.Size,
-                                                hoverMargin,
-                                                ColorTranslator.FromHtml(cloneSetting.HoverOverlay.OverlayColor),
-                                                ElementOverlay.GetRectangleFactory(cloneSetting.HoverOverlay.OverlayMode)));
-        } else {
-            FlaUiAppOptions.HoverOverlay = FlaUiAppOptions.DefaultOverlay;
+    /// <summary>
+    ///     Parses an overlay's settings once, here. The color and mode used to be parsed inside the factory lambda, so a
+    ///     bad value (from appsettings.json or typed into the Settings dialog) threw every time an overlay was created,
+    ///     including in the ProcessViewModel constructor and on every selection change, which closed the app. A value
+    ///     that does not parse now falls back to the default overlay and is logged.
+    /// </summary>
+    private static Func<ElementOverlay?> CreateOverlayFactory(string name, OverlaySettings? overlay) {
+        if (overlay == null) {
+            return FlaUiAppOptions.DefaultOverlay;
         }
 
-        if (settings.SelectionOverlay != null) {
-            Thickness selectionMargin = (Thickness)converter.ConvertFromString(cloneSetting.SelectionOverlay.Margin);
-            FlaUiAppOptions.SelectionOverlay = () => new ElementOverlay(
-                new ElementOverlayConfiguration(cloneSetting.SelectionOverlay.Size,
-                                                selectionMargin,
-                                                ColorTranslator.FromHtml(cloneSetting.SelectionOverlay.OverlayColor),
-                                                ElementOverlay.GetRectangleFactory(cloneSetting.SelectionOverlay.OverlayMode)));
-        } else {
-            FlaUiAppOptions.SelectionOverlay = FlaUiAppOptions.DefaultOverlay;
-        }
-
-        if (settings.PickOverlay != null) {
-            Thickness pickMargin = (Thickness)converter.ConvertFromString(cloneSetting.PickOverlay.Margin);
-            FlaUiAppOptions.PickOverlay = () => new ElementOverlay(
-                new ElementOverlayConfiguration(cloneSetting.PickOverlay.Size,
-                                                pickMargin,
-                                                ColorTranslator.FromHtml(cloneSetting.PickOverlay.OverlayColor),
-                                                ElementOverlay.GetRectangleFactory(cloneSetting.PickOverlay.OverlayMode)));
-        } else {
-            FlaUiAppOptions.PickOverlay = FlaUiAppOptions.DefaultOverlay;
+        try {
+            Thickness margin = (Thickness)new ThicknessConverter().ConvertFromString(overlay.Margin)!;
+            ElementOverlayConfiguration configuration = new (overlay.Size,
+                                                             margin,
+                                                             ColorTranslator.FromHtml(overlay.OverlayColor),
+                                                             ElementOverlay.GetRectangleFactory(overlay.OverlayMode ?? string.Empty));
+            return () => new ElementOverlay(configuration);
+        } catch (Exception ex) {
+            Logger.LogError($"{name} settings are invalid (Margin '{overlay.Margin}', Color '{overlay.OverlayColor}', "
+                            + $"Mode '{overlay.OverlayMode}'), using the default overlay: {ex.Message}");
+            return FlaUiAppOptions.DefaultOverlay;
         }
     }
 

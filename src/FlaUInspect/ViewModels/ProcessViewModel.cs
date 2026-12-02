@@ -37,6 +37,8 @@ public class ProcessViewModel : ObservableObject {
     private readonly List<ElementViewModel> _matches = [];
     private int _matchIndex = -1;
     private bool _isHoverSelecting;
+    private int _patternReadVersion;
+    private readonly Dictionary<int, string> _foreignProcessNames = [];
 
     public ProcessViewModel(AutomationBase automation, int processId, IntPtr mainWindowHandle, InternalLogger logger) {
         _logger = logger;
@@ -102,8 +104,9 @@ public class ProcessViewModel : ObservableObject {
                 ITreeExporter exporter = new XmlTreeExporter(EnableXPath);
                 string exportedTree = exporter.Export(SelectedItem);
 
-                Clipboard.SetText(exportedTree.ToString());
-                CopiedNotificationCurrentElementSaveStateRequested?.Invoke();
+                if (ClipboardHelper.TrySetText(exportedTree)) {
+                    CopiedNotificationCurrentElementSaveStateRequested?.Invoke();
+                }
             } catch (Exception e) {
                 _logger?.LogError(e.ToString());
             }
@@ -131,8 +134,9 @@ public class ProcessViewModel : ObservableObject {
                 IElementDetailsExporter detailsExporter = new XmlElementDetailsExporter();
                 string details = detailsExporter.Export(ElementPatterns);
 
-                Clipboard.SetText(details);
-                CopiedNotificationRequested?.Invoke();
+                if (ClipboardHelper.TrySetText(details)) {
+                    CopiedNotificationRequested?.Invoke();
+                }
             } catch (Exception e) {
                 _logger?.LogError(e.ToString());
             }
@@ -188,7 +192,7 @@ public class ProcessViewModel : ObservableObject {
             sb.Append(step.BuildSummaryText());
             sb.AppendLine();
         }
-        Clipboard.SetText(sb.ToString());
+        ClipboardHelper.TrySetText(sb.ToString());
     }
 
     public string? WindowTitle { get; }
@@ -216,7 +220,8 @@ public class ProcessViewModel : ObservableObject {
             if (SetProperty(value)) {
                 UpdateSelectionHighlight();
                 if (value != null) {
-                    Task.Run(() => ReadPatternsForSelectedItem(value.AutomationElement));
+                    int readVersion = Interlocked.Increment(ref _patternReadVersion);
+                    Task.Run(() => ReadPatternsForSelectedItem(value.AutomationElement, readVersion));
                 }
             }
         }
@@ -259,6 +264,12 @@ public class ProcessViewModel : ObservableObject {
 
     public string MatchCountText {
         get => GetProperty<string>() ?? string.Empty;
+        private set => SetProperty(value);
+    }
+
+    /// <summary>Status line under the tree; set when a hovered / focused element cannot be selected.</summary>
+    public string? StatusText {
+        get => GetProperty<string>();
         private set => SetProperty(value);
     }
 
@@ -506,7 +517,7 @@ public class ProcessViewModel : ObservableObject {
         try {
             ElementTreeNode node = BuildElementTree(elementViewModel.AutomationElement);
             string json = JsonSerializer.Serialize(node, new JsonSerializerOptions { WriteIndented = true });
-            System.Windows.Application.Current.Dispatcher.Invoke(() => Clipboard.SetText(json));
+            System.Windows.Application.Current.Dispatcher.Invoke(() => ClipboardHelper.TrySetText(json));
         } catch (Exception e) {
             _logger?.LogError(e.ToString());
         }
@@ -887,20 +898,27 @@ public class ProcessViewModel : ObservableObject {
     }
 
     public void ElementToSelectChanged(AutomationElement? obj, bool forceExpand = false) {
-        Stack<AutomationElement> pathToRoot = new ();
+        AutomationElement? requested = obj;
+
+        // The element, then its ancestors up to (not including) the attached root window. Walked whatever process
+        // each one reports: content under the attached main window can belong to another pid (a cross-process child
+        // window), and stopping at the first foreign pid used to drop such hits without selecting anything.
+        List<AutomationElement> chain = [];
+        bool reachedRoot = false;
 
         try {
-            if (obj != null && !forceExpand && obj.Properties.ProcessId.ValueOrDefault != _processId) {
-                _logger?.LogWarning($"Ignored element from process {obj.Properties.ProcessId.ValueOrDefault}: inspector is attached to process {_processId}.");
-            }
-
-            while (obj != null && obj.Properties.ProcessId.TryGetValue(out int pid) && pid == _processId) {
-                // Break on circular relationship (should not happen?)
-                if (pathToRoot.Contains(obj) || obj.Equals(_rootElement)) {
+            while (obj != null) {
+                if (obj.Equals(_rootElement)) {
+                    reachedRoot = true;
                     break;
                 }
 
-                pathToRoot.Push(obj);
+                // Break on circular relationship (should not happen?)
+                if (chain.Contains(obj)) {
+                    break;
+                }
+
+                chain.Add(obj);
 
                 if (forceExpand) {
                     break;
@@ -915,6 +933,38 @@ public class ProcessViewModel : ObservableObject {
             }
         } catch (Exception ex) {
             _logger?.LogError($"Exception: {ex.Message}");
+        }
+
+        // Under the attached root, and for a node the tree itself expands, the whole chain is selectable. Elsewhere
+        // keep the run of attached-process elements nearest the element: the element itself, or its closest ancestor
+        // in the attached process (popups and other top-level windows of the process sit directly under the desktop).
+        int first = 0;
+        int last = chain.Count;
+        if (!reachedRoot && !forceExpand) {
+            first = chain.FindIndex(e => GetProcessIdOrZero(e) == _processId);
+            last = first < 0 ? 0 : first + 1;
+            while (first >= 0 && last < chain.Count && GetProcessIdOrZero(chain[last]) == _processId) {
+                last++;
+            }
+            first = Math.Max(first, 0);
+        }
+
+        Stack<AutomationElement> pathToRoot = new (chain.GetRange(first, last - first));
+
+        if (requested != null && !forceExpand) {
+            int requestedPid = GetProcessIdOrZero(requested);
+            if (pathToRoot.Count > 0) {
+                StatusText = null;
+                if (_processId > 0 && requestedPid != _processId) {
+                    _logger?.LogDebug(first == 0
+                        ? $"Element of process {requestedPid} is inside the attached main window; selecting it."
+                        : $"Element of process {requestedPid} is outside the attached window; selecting its nearest ancestor of process {_processId}: {HoverManager.DescribeElement(chain[first])}");
+                }
+            } else if (reachedRoot) {
+                _logger?.LogDebug("Element is the attached main window itself, which has no node in the tree; nothing selected.");
+            } else if (chain.Count > 0) {
+                ReportForeignElement(requestedPid);
+            }
         }
 
         if (!forceExpand && pathToRoot.Count > 0) {
@@ -970,6 +1020,39 @@ public class ProcessViewModel : ObservableObject {
         }
 
         SelectedItem = nextElementVm ?? lastFoundVm;
+
+        if (_isHoverSelecting) {
+            _logger?.LogDebug(SelectedItem == null ? "Hover selected nothing" : $"Hover selected {HoverManager.DescribeElement(SelectedItem.AutomationElement)}");
+        }
+    }
+
+    private static int GetProcessIdOrZero(AutomationElement element) {
+        try {
+            return element.Properties.ProcessId.TryGetValue(out int pid) ? pid : 0;
+        } catch {
+            return 0;
+        }
+    }
+
+    /// <summary>
+    ///     The element and every ancestor belong to other processes, so the tree of the attached process has no node
+    ///     for it. Warns once per process in log.txt and says so in the status line on every hit.
+    /// </summary>
+    private void ReportForeignElement(int pid) {
+        if (!_foreignProcessNames.TryGetValue(pid, out string? name)) {
+            name = "unknown";
+            try {
+                using System.Diagnostics.Process process = System.Diagnostics.Process.GetProcessById(pid);
+                name = process.ProcessName;
+            } catch {
+                // Exited, or no access.
+            }
+
+            _foreignProcessNames[pid] = name;
+            _logger?.LogWarning($"Ignored element from process {name} ({pid}): inspector is attached to process {_processId}.");
+        }
+
+        StatusText = $"Element belongs to {name} ({pid}) - open that process";
     }
 
     private ElementViewModel? InsertRawChildElement(ElementViewModel parentVm, AutomationElement rawChild) {
@@ -1054,18 +1137,36 @@ public class ProcessViewModel : ObservableObject {
     }
 
 
-    private void ReadPatternsForSelectedItem(AutomationElement? selectedItemAutomationElement) {
-        if (SelectedItem?.AutomationElement == null || selectedItemAutomationElement == null) {
+    /// <summary>
+    ///     Runs on a background task, one per selection change — with Ctrl+hover that is every 300 ms, so several can be
+    ///     in flight at once and finish out of order. <paramref name="readVersion" /> drops every read that a newer
+    ///     selection has superseded; otherwise a slow read for an older element landed last and the Details tab showed
+    ///     the wrong element. The UIA reads stay on the background thread; only the result is applied on the UI thread.
+    /// </summary>
+    private void ReadPatternsForSelectedItem(AutomationElement? selectedItemAutomationElement, int readVersion) {
+        if (selectedItemAutomationElement == null || readVersion != Volatile.Read(ref _patternReadVersion)) {
             return;
         }
 
-        if (_patternItemsFactory == null) {
+        PatternItemsFactory? factory = _patternItemsFactory;
+        if (factory == null) {
             return;
         }
 
+        HashSet<PatternId> supportedPatterns;
+        IDictionary<string, PatternItem[]> patternItemsForElement;
         try {
-            HashSet<PatternId> supportedPatterns = [.. selectedItemAutomationElement.GetSupportedPatterns()];
-            IDictionary<string, PatternItem[]> patternItemsForElement = _patternItemsFactory.CreatePatternItemsForElement(selectedItemAutomationElement, supportedPatterns);
+            supportedPatterns = [.. selectedItemAutomationElement.GetSupportedPatterns()];
+            patternItemsForElement = factory.CreatePatternItemsForElement(selectedItemAutomationElement, supportedPatterns);
+        } catch (Exception e) {
+            _logger?.LogError(e.ToString());
+            return;
+        }
+
+        System.Windows.Application.Current?.Dispatcher.BeginInvoke(new Action(() => {
+            if (readVersion != _patternReadVersion) {
+                return;
+            }
 
             foreach (ElementPatternItem elementPattern in ElementPatterns) {
                 elementPattern.IsVisible = elementPattern.PatternIdName == PatternItemsFactory.Identification
@@ -1082,9 +1183,7 @@ public class ProcessViewModel : ObservableObject {
                     elementPattern.IsVisible = false;
                 }
             }
-        } catch (Exception e) {
-            _logger?.LogError(e.ToString());
-        }
+        }));
     }
 
     public void ExpandElement(ElementViewModel sender) {

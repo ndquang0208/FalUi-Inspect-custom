@@ -47,23 +47,23 @@ public class RecordedStep : ObservableObject {
 
         CopyAutomationIdCommand = new RelayCommand(_ => {
             if (AutomationIdLocator != "(none)")
-                Clipboard.SetText(AutomationIdLocator);
+                ClipboardHelper.TrySetText(AutomationIdLocator);
         });
         CopyNameCommand = new RelayCommand(_ => {
             if (NameLocator != "(none)")
-                Clipboard.SetText(NameLocator);
+                ClipboardHelper.TrySetText(NameLocator);
         });
         CopyXPathCommand = new RelayCommand(_ => {
             if (!string.IsNullOrEmpty(XPathLocator) && XPathLocator != "(none)")
-                Clipboard.SetText(XPathLocator);
+                ClipboardHelper.TrySetText(XPathLocator);
         });
         CopyHelpTextCommand = new RelayCommand(_ => {
             if (HasHelpText)
-                Clipboard.SetText(HelpText);
+                ClipboardHelper.TrySetText(HelpText);
         });
         CopyAllCommand = new RelayCommand(_ => {
             LoadDetailsNow();
-            Clipboard.SetText(BuildSummaryText());
+            ClipboardHelper.TrySetText(BuildSummaryText());
         });
         DeleteCommand = new RelayCommand(_ => DeleteAction?.Invoke());
     }

@@ -24,16 +24,19 @@ public class StartupViewModel : ObservableObject {
     private static IntPtr _mouseHook = IntPtr.Zero;
     private static LowLevelMouseProc? _mouseProc;
 
-    private readonly AutomationBase _defaultAutomation = new UIA3Automation();
+    private readonly AutomationBase _defaultAutomation = AutomationTimeouts.Apply(new UIA3Automation());
 
     private ICollectionView _filteredProcesses;
 
     private ObservableCollection<ProcessWindowInfo> _processes = [];
     private ElementOverlay? _topWindowOverlay;
     private AutomationElement? _topWindowUnderCursor;
+    private int _initVersion;
 
     public StartupViewModel() {
-        IsWindowedOnly = true;
+        // Set the default without going through the setter: the setter starts a load, and App.OnStartup starts one
+        // too, so the list used to be enumerated twice in parallel on every start.
+        SetProperty(true, nameof(IsWindowedOnly));
         RefreshCommand = new AsyncRelayCommand(async () => {
             await Init();
         });
@@ -270,7 +273,13 @@ public class StartupViewModel : ObservableObject {
         return _defaultAutomation?.FromHandle(rootHwnd);
     }
 
+    /// <summary>
+    ///     Loads can overlap (Refresh clicked repeatedly, the Windowed-only toggle, a closed target triggering a reload).
+    ///     The newest call wins: an older one that finishes later neither replaces the list with stale results nor clears
+    ///     <see cref="IsBusy" /> while the newer one is still running.
+    /// </summary>
     public async Task Init() {
+        int version = Interlocked.Increment(ref _initVersion);
         Application.Current.Dispatcher.Invoke(() => IsBusy = true);
         App.Logger.LogInformation("Load process list");
 
@@ -320,12 +329,19 @@ public class StartupViewModel : ObservableObject {
                 return list;
             });
 
+            if (version != Volatile.Read(ref _initVersion)) {
+                App.Logger.LogInformation("Load process list superseded by a newer load; result dropped");
+                return;
+            }
+
             Application.Current.Dispatcher.Invoke(() => {
                 Processes = new ObservableCollection<ProcessWindowInfo>(collection);
             });
             App.Logger.LogInformation($"Load process list done: {collection.Count} windows");
         } finally {
-            Application.Current.Dispatcher.Invoke(() => IsBusy = false);
+            if (version == Volatile.Read(ref _initVersion)) {
+                Application.Current.Dispatcher.Invoke(() => IsBusy = false);
+            }
         }
     }
 

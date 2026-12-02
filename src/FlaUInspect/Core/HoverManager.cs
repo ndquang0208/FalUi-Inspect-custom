@@ -25,6 +25,7 @@ public static class HoverManager {
     private static int _hoveredProcessId;
     private static IntPtr _hoveredWindowHandle;
     private static IntPtr _hoveredRootWindowHandle;
+    private static string? _lastHoverLogKey;
 
     private static readonly List<KeyValuePair<IntPtr, Action<AutomationElement?>>> Listeners = [];
 
@@ -32,8 +33,15 @@ public static class HoverManager {
 
     private static readonly object LockObject = new ();
 
+    /// <summary>
+    ///     The first touch of this class can happen on a thread-pool thread (StartupViewModel.Init calls
+    ///     <see cref="IsProcessAlive" /> from Task.Run). A plain <c>new DispatcherTimer()</c> binds to the calling
+    ///     thread's dispatcher, which nothing pumps there, so the timer never ticked and Ctrl+hover was dead. Bind it
+    ///     to the UI dispatcher explicitly; Refresh also reads <c>Keyboard.Modifiers</c>, which needs the UI thread.
+    /// </summary>
     static HoverManager() {
-        DispatcherTimer timer = new() {
+        Dispatcher dispatcher = System.Windows.Application.Current?.Dispatcher ?? Dispatcher.CurrentDispatcher;
+        DispatcherTimer timer = new(DispatcherPriority.Normal, dispatcher) {
             Interval = TimeSpan.FromMilliseconds(300)
         };
         timer.Tick += (s, e) => Refresh();
@@ -373,9 +381,68 @@ public static class HoverManager {
         return bestChild;
     }
 
+    /// <summary>
+    ///     Short one-line description of an element for log.txt. Never throws.
+    /// </summary>
+    public static string DescribeElement(AutomationElement? element) {
+        if (element == null) {
+            return "none";
+        }
+
+        try {
+            string name = (element.Properties.Name.ValueOrDefault ?? string.Empty).Replace('\r', ' ').Replace('\n', ' ');
+            if (name.Length > 60) {
+                name = name[..60] + "...";
+            }
+
+            return $"{TryGetControlType(element)} '{name}' id '{element.Properties.AutomationId.ValueOrDefault}' "
+                   + $"pid {element.Properties.ProcessId.ValueOrDefault} hwnd 0x{element.Properties.NativeWindowHandle.ValueOrDefault.ToInt64():X}";
+        } catch (Exception ex) {
+            return $"unreadable ({ex.Message})";
+        }
+    }
+
+    /// <summary>
+    ///     One Debug line per hover outcome. The timer ticks every 300 ms while Ctrl is held, so a repeat of the same
+    ///     outcome on the same element is skipped; releasing Ctrl resets this, and the next press logs again.
+    /// </summary>
+    private static void LogHover(string outcome, Point screenPos, AutomationElement? hit, AutomationElement? refined = null) {
+        if (_logger == null) {
+            return;
+        }
+
+        string hitText = DescribeElement(hit);
+        string refinedText = refined == null || ReferenceEquals(refined, hit) ? string.Empty : $" => refined to {DescribeElement(refined)}";
+        string key = outcome + "|" + hitText + refinedText;
+        if (key == _lastHoverLogKey) {
+            return;
+        }
+
+        _lastHoverLogKey = key;
+
+        IntPtr hwnd = WindowFromPoint(new POINT { X = screenPos.X, Y = screenPos.Y });
+        GetWindowThreadProcessId(hwnd, out uint hwndPid);
+        IntPtr rootHwnd = GetRootWindow(hwnd);
+        uint rootPid = 0;
+        if (rootHwnd != IntPtr.Zero) {
+            GetWindowThreadProcessId(rootHwnd, out rootPid);
+        }
+
+        _logger.LogDebug($"Hover: {outcome}; point ({screenPos.X},{screenPos.Y}), window 0x{hwnd.ToInt64():X} pid {hwndPid}, "
+                         + $"root 0x{rootHwnd.ToInt64():X} pid {rootPid}; hit {hitText}{refinedText}");
+    }
+
     private static void Refresh() {
+        bool ctrlHeld = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
+        if (!ctrlHeld) {
+            _lastHoverLogKey = null;
+        }
+
         if (EnabledListeners.Count == 0) {
             ClearOverlay();
+            if (ctrlHeld && Listeners.Count > 0) {
+                LogHover("ignored, hover mode is off", Mouse.Position, null);
+            }
             return;
         }
 
@@ -383,7 +450,7 @@ public static class HoverManager {
             ClearOverlay();
         }
 
-        if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control)) {
+        if (ctrlHeld) {
             Point screenPos = Mouse.Position;
 
             try {
@@ -401,18 +468,25 @@ public static class HoverManager {
                     }
 
                     if (automationElement == null || elementProcessId == Environment.ProcessId) {
+                        string outcome = automationElement != null ? "dropped, own process (inspector window or overlay)"
+                            : _automationBase == null ? "no element, automation not set"
+                            : "no element at point";
+                        LogHover(outcome, screenPos, automationElement);
                         return;
                     }
                 }
 
                 if (elementProcessId > 0 && !IsProcessAlive(elementProcessId)) {
+                    LogHover("dropped, process is not alive", screenPos, automationElement);
                     ClearOverlay();
                     return;
                 }
 
+                AutomationElement hitElement = automationElement;
                 automationElement = RefineHoveredElement(automationElement, screenPos, elementProcessId);
 
                 if (_hoveredElement == null || !automationElement.Equals(_hoveredElement) || _elementOverlay == null) {
+                    LogHover("sent to listener", screenPos, hitElement, automationElement);
                     ClearOverlay();
                     _hoveredElement = automationElement;
                     _hoveredProcessId = elementProcessId;
@@ -425,8 +499,8 @@ public static class HoverManager {
                     foreach (KeyValuePair<IntPtr, Action<AutomationElement?>> keyValuePair in listenersSnapshot) {
                         try {
                             keyValuePair.Value?.Invoke(automationElement);
-                        } catch {
-                            // ignored
+                        } catch (Exception ex) {
+                            _logger?.LogError($"Hover listener failed: {ex.Message}");
                         }
                     }
 
@@ -434,6 +508,7 @@ public static class HoverManager {
                     _hoveredRootWindowHandle = GetRootWindow(_hoveredWindowHandle);
 
                     if (!IsHoveredTargetAlive()) {
+                        LogHover($"overlay not shown, target window 0x{_hoveredWindowHandle.ToInt64():X} is gone or hidden", screenPos, automationElement);
                         ClearOverlay();
                         return;
                     }
@@ -448,7 +523,8 @@ public static class HoverManager {
                         ClearOverlay();
                     }
                 }
-            } catch {
+            } catch (Exception ex) {
+                LogHover($"failed: {ex.Message}", screenPos, null);
                 ClearOverlay();
             }
         }
@@ -469,14 +545,22 @@ public static class HoverManager {
     }
 
     public static void Enable(IntPtr intPtr) {
+        bool added;
         lock (LockObject) {
-            EnabledListeners.Add(intPtr);
+            added = EnabledListeners.Add(intPtr);
+        }
+        if (added) {
+            _logger?.LogDebug($"Hover on for window 0x{intPtr.ToInt64():X}");
         }
     }
 
     public static void Disable(IntPtr intPtr) {
+        bool removed;
         lock (LockObject) {
-            EnabledListeners.Remove(intPtr);
+            removed = EnabledListeners.Remove(intPtr);
+        }
+        if (removed) {
+            _logger?.LogDebug($"Hover off for window 0x{intPtr.ToInt64():X}");
         }
         ClearOverlay();
     }
