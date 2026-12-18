@@ -2,6 +2,25 @@
 
 ![FlaUInspect](src/FlaUInspect/FlaUInspect.png)
 
+## Custom build releases
+
+**Latest: [v1.0.7](https://github.com/ndquang0208/FalUi-Inspect-custom/releases/tag/v1.0.7)**, [download zip](https://github.com/ndquang0208/FalUi-Inspect-custom/releases/download/v1.0.7/FlaUInspect-v1.0.7-win-x64.zip)
+
+Unzip and run `FlaUInspect.exe`. It is a self-contained win-x64 build, so no .NET install is needed. [All releases](https://github.com/ndquang0208/FalUi-Inspect-custom/releases) (the [latest release](https://github.com/ndquang0208/FalUi-Inspect-custom/releases/latest) link always opens the newest one).
+
+| Version | Date | Main changes | Download |
+|---|---|---|---|
+| [v1.0.7](https://github.com/ndquang0208/FalUi-Inspect-custom/releases/tag/v1.0.7) | 2026-12-18 | Window capture (WIN / WIN+D) shows the element tree, has a Copy Tree button and a `Path` line on every card; each XPath matches exactly one element | [zip](https://github.com/ndquang0208/FalUi-Inspect-custom/releases/download/v1.0.7/FlaUInspect-v1.0.7-win-x64.zip) |
+| [v1.0.6](https://github.com/ndquang0208/FalUi-Inspect-custom/releases/tag/v1.0.6) | 2026-12-02 | Ctrl+hover always works; hovering elements of another process; clipboard, settings and hung-app fixes | [zip](https://github.com/ndquang0208/FalUi-Inspect-custom/releases/download/v1.0.6/FlaUInspect-v1.0.6-win-x64.zip) |
+| [v1.0.5](https://github.com/ndquang0208/FalUi-Inspect-custom/releases/tag/v1.0.5) | 2026-11-19 | Ctrl+hover selects the exact control under the mouse; hover uses the chosen UIA2/UIA3 | [zip](https://github.com/ndquang0208/FalUi-Inspect-custom/releases/download/v1.0.5/FlaUInspect-v1.0.5-win-x64.zip) |
+| [v1.0.4](https://github.com/ndquang0208/FalUi-Inspect-custom/releases/tag/v1.0.4) | 2026-11-19 | Highlights are cleared when the target app closes; Refresh after the app exits; fewer crashes | [zip](https://github.com/ndquang0208/FalUi-Inspect-custom/releases/download/v1.0.4/FlaUInspect-v1.0.4-win-x64.zip) |
+| [v1.0.3](https://github.com/ndquang0208/FalUi-Inspect-custom/releases/tag/v1.0.3) | 2026-11-11 | Select is an independent toggle; `log.txt` for crashes and freezes | [zip](https://github.com/ndquang0208/FalUi-Inspect-custom/releases/download/v1.0.3/FlaUInspect-v1.0.3-win-x64.zip) |
+| [v1.0.2](https://github.com/ndquang0208/FalUi-Inspect-custom/releases/tag/v1.0.2) | 2026-10-29 | Hover and AUTO can select popups, drop-downs and dialogs; TOP stays on top | [zip](https://github.com/ndquang0208/FalUi-Inspect-custom/releases/download/v1.0.2/FlaUInspect-v1.0.2-win-x64.zip) |
+| [v1.0.1](https://github.com/ndquang0208/FalUi-Inspect-custom/releases/tag/v1.0.1) | 2026-10-28 | WIN+D capture with Details; HelpText on every step; search match navigation | [zip](https://github.com/ndquang0208/FalUi-Inspect-custom/releases/download/v1.0.1/FlaUInspect-v1.0.1-win-x64.zip) |
+| [v1.0.0](https://github.com/ndquang0208/FalUi-Inspect-custom/releases/tag/v1.0.0) | 2026-06-05 | First build: REC / AUTO / WIN recording, tree search, TOP | [exe](https://github.com/ndquang0208/FalUi-Inspect-custom/releases/download/v1.0.0/FlaUInspect.exe) |
+
+The sections below come from the upstream [FlaUInspect](https://github.com/FlaUI/FlaUInspect) project.
+
 ## NEW 3.0.0
 
 New version released! Download it [here](https://github.com/FlaUI/FlaUInspect/releases/tag/v3.0.0)
