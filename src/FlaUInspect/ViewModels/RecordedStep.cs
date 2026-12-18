@@ -14,16 +14,25 @@ public class RecordedStep : ObservableObject {
 
     private bool _detailsRequested;
 
-    public RecordedStep(int stepNumber, ElementViewModel element) {
+    public RecordedStep(
+        int stepNumber,
+        ElementViewModel element,
+        int? treeDepth = null,
+        XPathSiblingCache? siblingCache = null,
+        string? automationIdWarning = null,
+        string? nameWarning = null) {
         _stepNumber = stepNumber;
         Element = element;
+        TreeDepth = treeDepth;
 
         ControlTypeStr = element.ControlType.ToString();
         ElementName = string.IsNullOrEmpty(element.Name) ? NoneText : element.Name;
         Label = element.ControlType == ControlType.Window ? "Window Element" : "Element";
+        ShortLabel = FormatNodeLabel(element);
         HelpText = ReadHelpText(element);
 
         var ancestors = BuildAncestorChain(element);
+        var path = BuildPathFromFirstWindow(element, ancestors);
 
         WindowLocator = FindLocatorForType(ancestors, ControlType.Window,
             vm => !string.IsNullOrEmpty(vm.AutomationId)
@@ -34,6 +43,9 @@ public class RecordedStep : ObservableObject {
 
         // UIA has no separate Dialog control type; treat innermost Window (when >1 exist) as dialog
         DialogLocator = FindDialogLocator(ancestors);
+        ElementPath = path.Count > 0
+            ? string.Join(" > ", path.Select(FormatNodeLabel))
+            : NoneText;
 
         AutomationIdLocator = string.IsNullOrEmpty(element.AutomationId)
             ? "(none)"
@@ -43,7 +55,10 @@ public class RecordedStep : ObservableObject {
             ? "(none)"
             : $"By.Name(\"{element.Name}\")";
 
-        XPathLocator = GenerateXPath(element, ancestors);
+        AutomationIdWarning = automationIdWarning;
+        NameWarning = nameWarning;
+
+        XPathLocator = XPathBuilder.GenerateXPath(path, siblingCache);
 
         CopyAutomationIdCommand = new RelayCommand(_ => {
             if (AutomationIdLocator != "(none)")
@@ -71,17 +86,36 @@ public class RecordedStep : ObservableObject {
     private int _stepNumber;
     public int StepNumber {
         get => _stepNumber;
-        set => SetProperty(ref _stepNumber, value);
+        set {
+            if (SetProperty(ref _stepNumber, value)) {
+                OnPropertyChanged(nameof(HeaderText));
+            }
+        }
     }
+
+    /// <summary>Depth relative to the capture root for WIN / WIN+D steps; null for REC / AUTO.</summary>
+    public int? TreeDepth { get; }
+    public bool IsIndented => TreeDepth > 0;
 
     public ElementViewModel Element { get; }
     public string ControlTypeStr { get; }
     public string ElementName { get; }
     public string Label { get; }
+    public string ShortLabel { get; }
+
+    public string HeaderText => TreeDepth.HasValue
+        ? $"#{StepNumber}  {Label}  |  {ControlTypeStr}  |  \"{ElementName}\""
+        : $"{Label}  |  {ControlTypeStr}  |  \"{ElementName}\"";
+
     public string WindowLocator { get; }
     public string DialogLocator { get; }
+    public string ElementPath { get; }
     public string AutomationIdLocator { get; }
     public string NameLocator { get; }
+    public string? AutomationIdWarning { get; }
+    public bool HasAutomationIdWarning => !string.IsNullOrEmpty(AutomationIdWarning);
+    public string? NameWarning { get; }
+    public bool HasNameWarning => !string.IsNullOrEmpty(NameWarning);
     public string XPathLocator { get; }
 
     /// <summary>The UIA HelpText property of the element ("(none)" when the element exposes none).</summary>
@@ -192,12 +226,19 @@ public class RecordedStep : ObservableObject {
     /// <summary>Single source of truth for the clipboard format, used by both per-step and bulk copy.</summary>
     public string BuildSummaryText() {
         var sb = new StringBuilder();
-        sb.AppendLine($"{Label}  |  {ControlTypeStr}  |  \"{ElementName}\"");
+        sb.AppendLine(HeaderText);
         sb.AppendLine($"Window  : {WindowLocator}");
         sb.AppendLine($"Dialog  : {DialogLocator}");
+        sb.AppendLine($"Path    : {ElementPath}");
         sb.AppendLine($"HelpText: {HelpText}");
         sb.AppendLine($"[1] AutomationId : {AutomationIdLocator}");
+        if (HasAutomationIdWarning) {
+            sb.AppendLine($"                   ! {AutomationIdWarning}");
+        }
         sb.AppendLine($"[2] Name         : {NameLocator}");
+        if (HasNameWarning) {
+            sb.AppendLine($"                   ! {NameWarning}");
+        }
         sb.AppendLine($"[3] XPath        : {XPathLocator}");
 
         if (DetailGroups.Count > 0) {
@@ -210,6 +251,17 @@ public class RecordedStep : ObservableObject {
             }
         }
 
+        return sb.ToString();
+    }
+
+    public static string FormatNodeLabel(ElementViewModel node) {
+        var sb = new StringBuilder(node.ControlType.ToString());
+        if (!string.IsNullOrEmpty(node.Name)) {
+            sb.Append(" \"").Append(node.Name).Append('"');
+        }
+        if (!string.IsNullOrEmpty(node.AutomationId)) {
+            sb.Append(" [").Append(node.AutomationId).Append(']');
+        }
         return sb.ToString();
     }
 
@@ -255,53 +307,15 @@ public class RecordedStep : ObservableObject {
                 : "(none)";
     }
 
-    private static string GenerateXPath(ElementViewModel element, List<ElementViewModel> ancestors) {
-        var path = new List<ElementViewModel>(ancestors) { element };
+    private static List<ElementViewModel> BuildPathFromFirstWindow(ElementViewModel element, List<ElementViewModel> ancestors) {
+        var path = new List<ElementViewModel>(ancestors.Count + 1);
+        path.AddRange(ancestors);
+        path.Add(element);
 
         int windowIdx = path.FindIndex(vm => vm.ControlType == ControlType.Window);
-        if (windowIdx >= 0)
-            path = path.Skip(windowIdx).ToList();
-
-        if (path.Count == 0)
-            return "(none)";
-
-        var sb = new StringBuilder();
-        foreach (var node in path) {
-            sb.Append('/');
-            string ctName = node.ControlType.ToString();
-
-            if (!string.IsNullOrEmpty(node.AutomationId)) {
-                sb.Append($"{ctName}[@AutomationId='{node.AutomationId}']");
-            } else {
-                int idx = GetSiblingIndex(node);
-                sb.Append(idx > 1 ? $"{ctName}[{idx}]" : ctName);
-            }
+        if (windowIdx > 0) {
+            path.RemoveRange(0, windowIdx);
         }
-
-        return sb.Length > 0 ? sb.ToString() : "(none)";
-    }
-
-    private static int GetSiblingIndex(ElementViewModel element) {
-        if (element.Parent?.AutomationElement == null || element.AutomationElement == null)
-            return 1;
-
-        try {
-            using (CacheRequest.ForceNoCache()) {
-                var siblings = element.Parent.AutomationElement.FindAllChildren();
-                int index = 1;
-                foreach (var sibling in siblings) {
-                    bool isSameType = sibling.Properties.ControlType.TryGetValue(out ControlType ct)
-                                      && ct == element.ControlType;
-                    if (sibling.Equals(element.AutomationElement))
-                        return index;
-                    if (isSameType)
-                        index++;
-                }
-            }
-        } catch {
-            // ignored
-        }
-
-        return 1;
+        return path;
     }
 }

@@ -109,11 +109,26 @@ The toolbar button **CLR** was removed — use the **Clear All Steps** button in
 - **Auto (AUTO):** every focus-change callback → `RecordElement(SelectedItem)`
 - **Window capture (WIN / WIN+D):** `Ctrl+Click` a window root → `CaptureDialogTree()` enumerates the subtree into `DialogCapturedSteps` (the "Window" tab).
 
-`RecordedStep` computes all locators once in its constructor from the element's `Parent` chain (available because tree expansion sets `ElementViewModel.Parent`). It generates a custom XPath walking from the root `Window` down: `ControlType[@AutomationId='x']` if AutomationId present, else `ControlType[N]` using sibling index via `FindAllChildren()`.
+`RecordedStep` computes all locators once in its constructor from the element's `Parent` chain (available because tree expansion sets `ElementViewModel.Parent`). Every card also includes a **`Path :`** breadcrumb from the first `Window` down (`RecordedStep.ElementPath`, formatted via `FormatNodeLabel`).
 
-The card header is **`Label  |  ControlType  |  "Name"`** where `Label` = `"Window Element"` when `ControlType == Window`, else `"Element"`. The numeric `StepNumber` is still tracked internally (for delete re-indexing) but no longer shown.
+**Unique XPath (`Core/XPathBuilder.cs`):** walks from the first `Window` down and disambiguates each segment among ControlView siblings of the same `ControlType` in priority order, stopping at the first predicate matching exactly 1 sibling:
+1. `@AutomationId`
+2. `@AutomationId and @Name`
+3. `@Name`
+4. No predicate (only when sole sibling of its `ControlType`)
 
-`RecordedStep.BuildSummaryText()` is the single clipboard format used by both the per-step `CopyAllCommand` and the bulk `CopyAllStepsCommand` / `CopyAllDialogStepsCommand` — change the text layout there, not in `ProcessViewModel.CopyStepsToClipboard`.
+If still ambiguous, appends `[k]` (1-based position among siblings matching the narrowest available predicate; `[1]` is kept whenever >1 sibling of that `ControlType` exists). String literals use `'...'`, `"..."` when containing `'`, or `concat(...)` when containing both. Comparisons use un-normalized `ElementViewModel.RawName` / `RawAutomationId`, and `@Name` is skipped when the raw name contains a newline.
+
+**Sibling lookup performance (`XPathSiblingCache`):**
+- Within a WIN/WIN+D capture subtree, `CollectSubtree` builds a `parent -> children` map from `LoadChildren()`, and `XPathSiblingCache` resolves subtree siblings by `ElementViewModel` reference with zero extra UIA calls (and caches segments across shared ancestors).
+- For ancestors above the capture root (including Desktop for top-level windows) and for REC/AUTO, each parent level is queried once via `FindAllChildren()` under a `CacheRequest` (`TreeScope.Element`, `AutomationElementMode.Full`, `TreeFilter = IsControlElement == true`) caching `ControlType`, `AutomationId`, `Name`, and `RuntimeId`, matching self by `RuntimeId` before falling back to `AutomationElement.Equals`.
+
+**Window tab tree hierarchy & clipboard:**
+- `RecordedStep.TreeDepth` holds depth relative to the capture root for WIN/WIN+D (`null` for REC/AUTO). `RecordedStepTemplate` indents each card 16 px per level via `IndentConverter` (null-safe) and draws a left vertical guide line when `TreeDepth > 0`.
+- Card header (`RecordedStep.HeaderText`) is **`Label  |  ControlType  |  "Name"`** for REC/AUTO, and **`#N  Label  |  ControlType  |  "Name"`** for WIN/WIN+D (where `N` is `StepNumber`, updated on delete). `Label` = `"Window Element"` when `ControlType == Window`, else `"Element"`.
+- In WIN/WIN+D, `CaptureDialogTree` also counts `AutomationId` / `Name` occurrences across the captured subtree and attaches non-unique warnings (`AutomationIdWarning`, `NameWarning`) on separate lines under each locator so the per-locator Copy buttons still copy clean `By.*(...)` strings.
+- `StepTreeFormatter.BuildTreeDiagram` reconstructs a box-drawing (`├─`, `└─`, `│`) tree diagram numbered `#N` from the remaining pre-order steps and their `TreeDepth` (safe after card deletions). The Window tab's **Copy Tree** button (`CopyDialogTreeCommand`) copies only this diagram; **Copy All Steps** (`CopyAllDialogStepsCommand`) prepends it before the cards.
+- `RecordedStep.BuildSummaryText()` remains the single clipboard format used by both the per-step `CopyAllCommand` and the bulk `CopyAllStepsCommand` / `CopyAllDialogStepsCommand` — change card text layout there, not in `ProcessViewModel.CopyStepsToClipboardAsync`.
 
 **HelpText (all modes):** every card shows a `Help    :` row read from `element.Properties.HelpText` in the `RecordedStep` constructor (`"(none)"` when absent). `HasHelpText` gates the row's Copy button. This is the property WIN-captured cards rely on, but REC/AUTO cards get it too.
 
@@ -136,7 +151,7 @@ The WIN+D path is safe off the UI thread only because the step is not bound to a
 
 > ⚠️ `SupportsDetails` has **no change notification** — `AddStep` assigns it before `target.Add(step)` so the expander's visibility binding sees the final value when the container is realized.
 
-Because the `RecordedStep` constructor does several UIA reads (sibling index via `FindAllChildren`, HelpText), `CaptureDialogTree` builds all `RecordedStep` instances on the background thread and only calls the `AddStep(target, step, withDetails)` overload inside `Dispatcher.Invoke`.
+Because the `RecordedStep` constructor reads UIA properties (cached ancestor siblings and HelpText) and must not touch UI-bound state, `CaptureDialogTree` builds all `RecordedStep` instances on the background thread and only calls the `AddStep(target, step, withDetails)` overload inside `Dispatcher.Invoke`.
 
 ### Crash / freeze log (`log.txt`)
 

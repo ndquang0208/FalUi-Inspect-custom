@@ -157,10 +157,14 @@ public class ProcessViewModel : ObservableObject {
         NextMatchCommand = new RelayCommand(_ => GoToMatch(+1));
         PreviousMatchCommand = new RelayCommand(_ => GoToMatch(-1));
 
-        CopyAllStepsCommand = new AsyncRelayCommand(() => CopyStepsToClipboardAsync(RecordedSteps));
+        CopyAllStepsCommand = new AsyncRelayCommand(() => CopyStepsToClipboardAsync(RecordedSteps, includeTreeHeader: false));
 
         ClearDialogCaptureCommand = new RelayCommand(_ => DialogCapturedSteps.Clear());
-        CopyAllDialogStepsCommand = new AsyncRelayCommand(() => CopyStepsToClipboardAsync(DialogCapturedSteps));
+        CopyAllDialogStepsCommand = new AsyncRelayCommand(() => CopyStepsToClipboardAsync(DialogCapturedSteps, includeTreeHeader: true));
+        CopyDialogTreeCommand = new RelayCommand(_ => {
+            if (DialogCapturedSteps.Count == 0) return;
+            ClipboardHelper.TrySetText(StepTreeFormatter.BuildTreeDiagram(DialogCapturedSteps));
+        });
     }
 
     /// <summary>
@@ -168,7 +172,7 @@ public class ProcessViewModel : ObservableObject {
     ///     whose card the user never opened would be copied without its details, so the clipboard silently held
     ///     less than the panel showed.
     /// </summary>
-    private async Task CopyStepsToClipboardAsync(IEnumerable<RecordedStep> steps) {
+    private async Task CopyStepsToClipboardAsync(IEnumerable<RecordedStep> steps, bool includeTreeHeader) {
         var list = steps.ToList();
         if (list.Count == 0) return;
 
@@ -188,6 +192,10 @@ public class ProcessViewModel : ObservableObject {
         }
 
         var sb = new System.Text.StringBuilder();
+        if (includeTreeHeader) {
+            sb.Append(StepTreeFormatter.BuildTreeDiagram(list));
+            sb.AppendLine();
+        }
         foreach (RecordedStep step in list) {
             sb.Append(step.BuildSummaryText());
             sb.AppendLine();
@@ -258,6 +266,7 @@ public class ProcessViewModel : ObservableObject {
     public ICommand CopyAllStepsCommand { get; }
     public ICommand ClearDialogCaptureCommand { get; }
     public ICommand CopyAllDialogStepsCommand { get; }
+    public ICommand CopyDialogTreeCommand { get; }
     public ICommand ApplySearchCommand { get; }
     public ICommand NextMatchCommand { get; }
     public ICommand PreviousMatchCommand { get; }
@@ -452,18 +461,43 @@ public class ProcessViewModel : ObservableObject {
 
         Task.Run(() => {
             try {
-                var collected = new List<ElementViewModel>();
-                CollectSubtree(root, collected, depth: 0, maxDepth: 50);
+                var collected = new List<(ElementViewModel Element, int Depth)>();
+                var childrenByParent = new Dictionary<ElementViewModel, List<ElementViewModel>>(ReferenceEqualityComparer.Instance);
+                CollectSubtree(root, collected, childrenByParent, depth: 0, maxDepth: 50);
 
-                // Everything here — locators, HelpText and (for WIN+D) the whole detail snapshot — is read before
+                var aidTypes = new Dictionary<string, List<ControlType>>(StringComparer.Ordinal);
+                var nameTypes = new Dictionary<string, List<ControlType>>(StringComparer.Ordinal);
+                foreach ((ElementViewModel el, _) in collected) {
+                    if (!string.IsNullOrEmpty(el.AutomationId)) {
+                        if (!aidTypes.TryGetValue(el.AutomationId, out List<ControlType>? list)) {
+                            list = [];
+                            aidTypes[el.AutomationId] = list;
+                        }
+                        list.Add(el.ControlType);
+                    }
+                    if (!string.IsNullOrEmpty(el.Name)) {
+                        if (!nameTypes.TryGetValue(el.Name, out List<ControlType>? list)) {
+                            list = [];
+                            nameTypes[el.Name] = list;
+                        }
+                        list.Add(el.ControlType);
+                    }
+                }
+
+                var siblingCache = new XPathSiblingCache(childrenByParent);
+
+                // Everything here -- locators, HelpText and (for WIN+D) the whole detail snapshot -- is read before
                 // any step reaches the UI, so the cards arrive complete and Copy All Steps is never partial. The
                 // steps are not bound to anything yet, which is what makes SetDetailGroups safe off the UI thread.
                 var steps = new List<RecordedStep>(collected.Count);
                 for (int i = 0; i < collected.Count; i++) {
-                    var step = new RecordedStep(0, collected[i]);
+                    (ElementViewModel el, int depth) = collected[i];
+                    string? aidWarning = FormatDuplicateWarning(el.AutomationId, aidTypes);
+                    string? nameWarning = FormatDuplicateWarning(el.Name, nameTypes);
+                    var step = new RecordedStep(0, el, depth, siblingCache, aidWarning, nameWarning);
                     if (withDetails) {
                         step.SupportsDetails = true;
-                        step.SetDetailGroups(BuildDetailGroups(collected[i].AutomationElement));
+                        step.SetDetailGroups(BuildDetailGroups(el.AutomationElement));
                     }
                     steps.Add(step);
                     ReportCaptureProgress(i + 1, collected.Count);
@@ -485,6 +519,20 @@ public class ProcessViewModel : ObservableObject {
         });
     }
 
+    private static string? FormatDuplicateWarning(string value, Dictionary<string, List<ControlType>> occurrences) {
+        if (string.IsNullOrEmpty(value)
+            || !occurrences.TryGetValue(value, out List<ControlType>? types)
+            || types.Count <= 1) {
+            return null;
+        }
+
+        List<ControlType> distinctTypes = types.Distinct().ToList();
+        string typeSummary = distinctTypes.Count <= 4
+            ? string.Join(", ", distinctTypes)
+            : string.Join(", ", distinctTypes.Take(3)) + ", ...";
+        return $"Not unique in subtree (\u00d7{types.Count}: {typeSummary})";
+    }
+
     /// <summary>
     ///     Throttled so a large subtree does not flood the dispatcher with text updates. A WIN+D capture can take
     ///     tens of seconds, so the user needs to see it moving rather than guess whether the app hung.
@@ -497,17 +545,24 @@ public class ProcessViewModel : ObservableObject {
             new Action(() => CaptureProgressText = $"{done} / {total}"));
     }
 
-    private static void CollectSubtree(ElementViewModel node, List<ElementViewModel> result, int depth, int maxDepth) {
+    private static void CollectSubtree(
+        ElementViewModel node,
+        List<(ElementViewModel Element, int Depth)> result,
+        Dictionary<ElementViewModel, List<ElementViewModel>> childrenByParent,
+        int depth,
+        int maxDepth) {
         if (node == null || depth > maxDepth) return;
-        result.Add(node);
+        result.Add((node, depth));
+        if (depth == maxDepth) return;
         List<ElementViewModel> children;
         try {
             children = node.LoadChildren();
         } catch {
             return;
         }
+        childrenByParent[node] = children;
         foreach (ElementViewModel c in children) {
-            CollectSubtree(c, result, depth + 1, maxDepth);
+            CollectSubtree(c, result, childrenByParent, depth + 1, maxDepth);
         }
     }
 

@@ -32,6 +32,8 @@ public class ElementViewModel : ObservableObject {
         AutomationElement = automationElement;
         Parent = parent;
 
+        string rawNameValue = string.Empty;
+        string rawAutomationIdValue = string.Empty;
         string name = string.Empty;
         string automationId = string.Empty;
         ControlType controlType = ControlType.Unknown;
@@ -39,6 +41,7 @@ public class ElementViewModel : ObservableObject {
         if (AutomationElement != null) {
             try {
                 if (AutomationElement.Properties.Name.TryGetValue(out string? rawName) && rawName != null) {
+                    rawNameValue = rawName;
                     name = rawName.NormalizeString();
                 }
             } catch {
@@ -47,6 +50,7 @@ public class ElementViewModel : ObservableObject {
 
             try {
                 if (AutomationElement.Properties.AutomationId.TryGetValue(out string? rawId) && rawId != null) {
+                    rawAutomationIdValue = rawId;
                     automationId = rawId.NormalizeString();
                 }
             } catch {
@@ -63,6 +67,8 @@ public class ElementViewModel : ObservableObject {
         }
 
         _guidId = Guid.NewGuid().ToString() + name;
+        RawName = rawNameValue;
+        RawAutomationId = rawAutomationIdValue;
         Name = name;
         AutomationId = automationId;
         ControlType = controlType;
@@ -90,7 +96,13 @@ public class ElementViewModel : ObservableObject {
 
     public string Name { get; }
 
+    /// <summary>Un-normalized UIA Name, used for exact XPath @Name matching.</summary>
+    public string RawName { get; }
+
     public string AutomationId { get; }
+
+    /// <summary>Un-normalized UIA AutomationId, used for exact XPath @AutomationId matching.</summary>
+    public string RawAutomationId { get; }
 
     public ControlType ControlType { get; }
 

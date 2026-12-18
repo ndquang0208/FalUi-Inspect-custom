@@ -16,6 +16,7 @@
 
     <Color x:Key="TextColor">#e9eaea</Color>
     <Color x:Key="DisabledTextColor">#a9a9a9</Color>
+    <Color x:Key="WarningTextColor">#F59E0B</Color>
 
     <SolidColorBrush x:Key="PrimaryBrush" Color="{DynamicResource PrimaryColor}" />
     <SolidColorBrush x:Key="PrimaryHoverBrush" Color="{DynamicResource PrimaryHoverColor}" />
@@ -34,6 +35,7 @@
     <SolidColorBrush x:Key="DisabledTextBrush" Color="{DynamicResource TextColor}" />
 
     <SolidColorBrush x:Key="SecondaryBrush" Color="{DynamicResource SecondaryColor}" />
+    <SolidColorBrush x:Key="WarningTextBrush" Color="{DynamicResource WarningTextColor}" />
 
 
     <Thickness x:Key="PrimaryThickness">1,1,1,1</Thickness>

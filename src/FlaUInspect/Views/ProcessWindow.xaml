@@ -88,25 +88,35 @@
             <system:Double x:Key="ButtonHeight1">32</system:Double>
 
             <DataTemplate x:Key="RecordedStepTemplate" DataType="{x:Type viewModels:RecordedStep}">
-                <Border BorderBrush="{DynamicResource TextBrush}"
-                        BorderThickness="1"
-                        CornerRadius="2"
-                        Margin="4,4,4,2"
-                        Padding="6">
-                    <StackPanel>
-                        <Grid Margin="0,0,0,4">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Column="0"
-                                       FontWeight="Bold"
-                                       VerticalAlignment="Center">
-                                <Run Text="{Binding Label, Mode=OneTime}" />
-                                <Run Text="  |  " /><Run Text="{Binding ControlTypeStr, Mode=OneTime}" />
-                                <Run Text="  |  &quot;" /><Run Text="{Binding ElementName, Mode=OneTime}" /><Run Text="&quot;" />
-                            </TextBlock>
+                <Grid Margin="{Binding TreeDepth, Converter={StaticResource IndentConverter}, Mode=OneWay}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Border Grid.Column="0"
+                            Width="2"
+                            Margin="2,0,2,0"
+                            Background="{DynamicResource AccentBrush}"
+                            Opacity="0.55"
+                            Visibility="{Binding IsIndented, Converter={StaticResource BooleanToVisibilityConverter}}" />
+                    <Border Grid.Column="1"
+                            BorderBrush="{DynamicResource TextBrush}"
+                            BorderThickness="1"
+                            CornerRadius="2"
+                            Margin="4,4,4,2"
+                            Padding="6">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0"
+                                           FontWeight="Bold"
+                                           VerticalAlignment="Center"
+                                           TextWrapping="Wrap"
+                                           Text="{Binding HeaderText, Mode=OneWay}" />
                             <Button Grid.Column="1"
                                     Content="Copy All"
                                     Padding="6,2"
@@ -147,6 +157,21 @@
                             <TextBox Grid.Column="1"
                                      IsReadOnly="True"
                                      Text="{Binding DialogLocator, Mode=OneTime}"
+                                     Style="{StaticResource SelectableLabel}"
+                                     TextWrapping="Wrap" />
+                        </Grid>
+
+                        <Grid Margin="0,1">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="56" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0"
+                                       FontWeight="SemiBold"
+                                       Text="Path    :" />
+                            <TextBox Grid.Column="1"
+                                     IsReadOnly="True"
+                                     Text="{Binding ElementPath, Mode=OneTime}"
                                      Style="{StaticResource SelectableLabel}"
                                      TextWrapping="Wrap" />
                         </Grid>
@@ -196,6 +221,13 @@
                                     Margin="4,0,0,0"
                                     Command="{Binding CopyAutomationIdCommand}" />
                         </Grid>
+                        <TextBlock Margin="120,0,0,2"
+                                   FontSize="11"
+                                   FontStyle="Italic"
+                                   Foreground="{DynamicResource WarningTextBrush}"
+                                   TextWrapping="Wrap"
+                                   Text="{Binding AutomationIdWarning, Mode=OneTime}"
+                                   Visibility="{Binding HasAutomationIdWarning, Converter={StaticResource BooleanToVisibilityConverter}}" />
 
                         <Grid Margin="0,2">
                             <Grid.ColumnDefinitions>
@@ -217,6 +249,13 @@
                                     Margin="4,0,0,0"
                                     Command="{Binding CopyNameCommand}" />
                         </Grid>
+                        <TextBlock Margin="120,0,0,2"
+                                   FontSize="11"
+                                   FontStyle="Italic"
+                                   Foreground="{DynamicResource WarningTextBrush}"
+                                   TextWrapping="Wrap"
+                                   Text="{Binding NameWarning, Mode=OneTime}"
+                                   Visibility="{Binding HasNameWarning, Converter={StaticResource BooleanToVisibilityConverter}}" />
 
                         <Grid Margin="0,2">
                             <Grid.ColumnDefinitions>
@@ -310,6 +349,7 @@
 
                     </StackPanel>
                 </Border>
+                </Grid>
             </DataTemplate>
 
         </ResourceDictionary>
@@ -944,6 +984,11 @@
                                     Margin="0,0,4,0"
                                     ToolTip="Copy all captured window steps to clipboard"
                                     Command="{Binding CopyAllDialogStepsCommand}" />
+                            <Button Content="Copy Tree"
+                                    Padding="8,4"
+                                    Margin="0,0,4,0"
+                                    ToolTip="Copy only the element tree diagram to clipboard"
+                                    Command="{Binding CopyDialogTreeCommand}" />
                             <Button Content="Clear All Steps"
                                     Padding="8,4"
                                     ToolTip="Remove all captured window steps"
