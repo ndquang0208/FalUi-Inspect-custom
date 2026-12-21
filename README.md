@@ -4,12 +4,13 @@
 
 ## Custom build releases
 
-**Latest: [v1.0.7](https://github.com/ndquang0208/FalUi-Inspect-custom/releases/tag/v1.0.7)**, [download zip](https://github.com/ndquang0208/FalUi-Inspect-custom/releases/download/v1.0.7/FlaUInspect-v1.0.7-win-x64.zip)
+**Latest: [v1.0.8](https://github.com/ndquang0208/FalUi-Inspect-custom/releases/tag/v1.0.8)**, [download zip](https://github.com/ndquang0208/FalUi-Inspect-custom/releases/download/v1.0.8/FlaUInspect-v1.0.8-win-x64.zip)
 
 Unzip and run `FlaUInspect.exe`. It is a self-contained win-x64 build, so no .NET install is needed. [All releases](https://github.com/ndquang0208/FalUi-Inspect-custom/releases) (the [latest release](https://github.com/ndquang0208/FalUi-Inspect-custom/releases/latest) link always opens the newest one).
 
 | Version | Date | Main changes | Download |
 |---|---|---|---|
+| [v1.0.8](https://github.com/ndquang0208/FalUi-Inspect-custom/releases/tag/v1.0.8) | 2026-12-21 | Window tab adds **Export MD** to save the captured tree, locators, warnings and WIN+D details as a Markdown (`.md`) file | [zip](https://github.com/ndquang0208/FalUi-Inspect-custom/releases/download/v1.0.8/FlaUInspect-v1.0.8-win-x64.zip) |
 | [v1.0.7](https://github.com/ndquang0208/FalUi-Inspect-custom/releases/tag/v1.0.7) | 2026-12-18 | Window capture (WIN / WIN+D) shows the element tree, has a Copy Tree button and a `Path` line on every card; each XPath matches exactly one element | [zip](https://github.com/ndquang0208/FalUi-Inspect-custom/releases/download/v1.0.7/FlaUInspect-v1.0.7-win-x64.zip) |
 | [v1.0.6](https://github.com/ndquang0208/FalUi-Inspect-custom/releases/tag/v1.0.6) | 2026-12-02 | Ctrl+hover always works; hovering elements of another process; clipboard, settings and hung-app fixes | [zip](https://github.com/ndquang0208/FalUi-Inspect-custom/releases/download/v1.0.6/FlaUInspect-v1.0.6-win-x64.zip) |
 | [v1.0.5](https://github.com/ndquang0208/FalUi-Inspect-custom/releases/tag/v1.0.5) | 2026-11-19 | Ctrl+hover selects the exact control under the mouse; hover uses the chosen UIA2/UIA3 | [zip](https://github.com/ndquang0208/FalUi-Inspect-custom/releases/download/v1.0.5/FlaUInspect-v1.0.5-win-x64.zip) |

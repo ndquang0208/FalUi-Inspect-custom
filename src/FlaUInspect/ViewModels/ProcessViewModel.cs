@@ -2,6 +2,8 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Drawing;
 using System.Drawing.Imaging;
+using System.IO;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Windows;
@@ -165,6 +167,29 @@ public class ProcessViewModel : ObservableObject {
             if (DialogCapturedSteps.Count == 0) return;
             ClipboardHelper.TrySetText(StepTreeFormatter.BuildTreeDiagram(DialogCapturedSteps));
         });
+        ExportDialogMarkdownCommand = new AsyncRelayCommand(ExportDialogMarkdownAsync);
+    }
+
+    /// <summary>
+    ///     Fills in any detail snapshot that is still missing on <paramref name="list" /> before copying or exporting.
+    /// </summary>
+    private async Task EnsurePendingDetailsLoadedAsync(IReadOnlyList<RecordedStep> list) {
+        List<RecordedStep> pending = list.Where(step => step.NeedsDetailsLoad).ToList();
+        if (pending.Count == 0) {
+            return;
+        }
+
+        IsPreparingCopy = true;
+        try {
+            await Task.Run(() => {
+                foreach (RecordedStep step in pending) {
+                    List<RecordedDetailGroup> groups = step.ReadDetails();
+                    System.Windows.Application.Current.Dispatcher.Invoke(() => step.SetDetailGroups(groups));
+                }
+            });
+        } finally {
+            IsPreparingCopy = false;
+        }
     }
 
     /// <summary>
@@ -176,22 +201,9 @@ public class ProcessViewModel : ObservableObject {
         var list = steps.ToList();
         if (list.Count == 0) return;
 
-        List<RecordedStep> pending = list.Where(step => step.NeedsDetailsLoad).ToList();
-        if (pending.Count > 0) {
-            IsPreparingCopy = true;
-            try {
-                await Task.Run(() => {
-                    foreach (RecordedStep step in pending) {
-                        List<RecordedDetailGroup> groups = step.ReadDetails();
-                        System.Windows.Application.Current.Dispatcher.Invoke(() => step.SetDetailGroups(groups));
-                    }
-                });
-            } finally {
-                IsPreparingCopy = false;
-            }
-        }
+        await EnsurePendingDetailsLoadedAsync(list);
 
-        var sb = new System.Text.StringBuilder();
+        var sb = new StringBuilder();
         if (includeTreeHeader) {
             sb.Append(StepTreeFormatter.BuildTreeDiagram(list));
             sb.AppendLine();
@@ -201,6 +213,34 @@ public class ProcessViewModel : ObservableObject {
             sb.AppendLine();
         }
         ClipboardHelper.TrySetText(sb.ToString());
+    }
+
+    private async Task ExportDialogMarkdownAsync() {
+        List<RecordedStep> list = DialogCapturedSteps.ToList();
+        if (list.Count == 0) {
+            return;
+        }
+
+        SaveFileDialog saveDialog = new () {
+            Filter = "Markdown file (*.md)|*.md|All files (*.*)|*.*",
+            DefaultExt = ".md",
+            FileName = WindowCaptureMarkdownExporter.BuildDefaultFileName(list[0])
+        };
+
+        if (saveDialog.ShowDialog() != true) {
+            return;
+        }
+
+        try {
+            await EnsurePendingDetailsLoadedAsync(list);
+            string markdown = WindowCaptureMarkdownExporter.Export(list, WindowTitle);
+            await File.WriteAllTextAsync(saveDialog.FileName, markdown, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            StatusText = $"Exported {list.Count} elements to {Path.GetFileName(saveDialog.FileName)}";
+            _logger?.LogInformation($"Exported Window capture ({list.Count} elements) to markdown: {saveDialog.FileName}");
+        } catch (Exception ex) {
+            _logger?.LogError($"ExportDialogMarkdown failed: {ex.Message}");
+            StatusText = $"Export failed: {ex.Message}";
+        }
     }
 
     public string? WindowTitle { get; }
@@ -267,6 +307,7 @@ public class ProcessViewModel : ObservableObject {
     public ICommand ClearDialogCaptureCommand { get; }
     public ICommand CopyAllDialogStepsCommand { get; }
     public ICommand CopyDialogTreeCommand { get; }
+    public ICommand ExportDialogMarkdownCommand { get; }
     public ICommand ApplySearchCommand { get; }
     public ICommand NextMatchCommand { get; }
     public ICommand PreviousMatchCommand { get; }

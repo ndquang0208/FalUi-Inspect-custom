@@ -989,6 +989,11 @@
                                     Margin="0,0,4,0"
                                     ToolTip="Copy only the element tree diagram to clipboard"
                                     Command="{Binding CopyDialogTreeCommand}" />
+                            <Button Content="Export MD"
+                                    Padding="8,4"
+                                    Margin="0,0,4,0"
+                                    ToolTip="Export captured window tree and steps to a Markdown (.md) file"
+                                    Command="{Binding ExportDialogMarkdownCommand}" />
                             <Button Content="Clear All Steps"
                                     Padding="8,4"
                                     ToolTip="Remove all captured window steps"
